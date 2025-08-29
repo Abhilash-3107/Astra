@@ -1,0 +1,201 @@
+name: "Astra Customer Support Agent"
+version: "1.0.0" 
+description: "Lang Graph Agent for Customer Support Workflows"
+
+# Global settings
+global_timeout_seconds: 300
+max_concurrent_stages: 1
+enable_state_persistence: true
+debug_mode: false
+
+# MCP Server configurations
+mcp_servers:
+  atlas:
+    url: "http://localhost:8001"
+    timeout: 30
+    health_check_interval: 60
+  common:
+    url: "http://localhost:8002"
+    timeout: 30
+    health_check_interval: 60
+
+# Stage definitions (11 stages)
+stages:
+  - name: "INTAKE"
+    mode: "deterministic"
+    description: "Accept and validate incoming customer payload"
+    timeout_seconds: 30
+    max_retries: 3
+    abilities:
+      - name: "accept_payload"
+        server_type: "state"
+        timeout_seconds: 5
+        required: true
+        parameters: {}
+
+  - name: "UNDERSTAND"
+    mode: "deterministic"
+    description: "Parse request and extract entities"
+    timeout_seconds: 60
+    max_retries: 3
+    abilities:
+      - name: "parse_request_text"
+        server_type: "common"
+        timeout_seconds: 30
+        required: true
+        parameters: {}
+      - name: "extract_entities"
+        server_type: "atlas"
+        timeout_seconds: 30
+        required: true
+        parameters: {}
+
+  - name: "PREPARE"
+    mode: "deterministic"
+    description: "Normalize, enrich and calculate flags"
+    timeout_seconds: 90
+    max_retries: 3
+    abilities:
+      - name: "normalize_fields"
+        server_type: "common"
+        timeout_seconds: 20
+        required: true
+        parameters: {}
+      - name: "enrich_records"
+        server_type: "atlas"
+        timeout_seconds: 40
+        required: true
+        parameters: {}
+      - name: "add_flags_calculations"
+        server_type: "common"
+        timeout_seconds: 20
+        required: true
+        parameters: {}
+
+  - name: "ASK"
+    mode: "human_interaction"
+    description: "Request clarification from customer"
+    timeout_seconds: 60
+    max_retries: 2
+    abilities:
+      - name: "clarify_question"
+        server_type: "atlas"
+        timeout_seconds: 30
+        required: true
+        parameters: {}
+
+  - name: "WAIT"
+    mode: "deterministic"
+    description: "Extract and store customer answer"
+    timeout_seconds: 60
+    max_retries: 3
+    abilities:
+      - name: "extract_answer"
+        server_type: "atlas"
+        timeout_seconds: 30
+        required: true
+        parameters: {}
+      - name: "store_answer"
+        server_type: "state"
+        timeout_seconds: 10
+        required: true
+        parameters: {}
+
+  - name: "RETRIEVE"
+    mode: "deterministic"
+    description: "Search knowledge base and store data"
+    timeout_seconds: 90
+    max_retries: 3
+    abilities:
+      - name: "knowledge_base_search"
+        server_type: "atlas"
+        timeout_seconds: 60
+        required: true
+        parameters: {}
+      - name: "store_data"
+        server_type: "state"
+        timeout_seconds: 10
+        required: true
+        parameters: {}
+
+  - name: "DECIDE"
+    mode: "non_deterministic"
+    description: "Evaluate solutions and make escalation decisions"
+    timeout_seconds: 120
+    max_retries: 3
+    abilities:
+      - name: "solution_evaluation"
+        server_type: "common"
+        timeout_seconds: 45
+        required: true
+        parameters:
+          min_score_threshold: 90
+      - name: "escalation_decision"
+        server_type: "atlas"
+        timeout_seconds: 30
+        required: true
+        parameters:
+          escalation_threshold: 90
+      - name: "update_payload"
+        server_type: "state"
+        timeout_seconds: 10
+        required: true
+        parameters: {}
+
+  - name: "UPDATE"
+    mode: "deterministic"
+    description: "Update and close ticket"
+    timeout_seconds: 90
+    max_retries: 3
+    abilities:
+      - name: "update_ticket"
+        server_type: "atlas"
+        timeout_seconds: 45
+        required: true
+        parameters: {}
+      - name: "close_ticket"
+        server_type: "atlas"
+        timeout_seconds: 30
+        required: true
+        parameters: {}
+
+  - name: "CREATE"
+    mode: "deterministic"
+    description: "Generate customer response"
+    timeout_seconds: 60
+    max_retries: 3
+    abilities:
+      - name: "response_generation"
+        server_type: "common"
+        timeout_seconds: 45
+        required: true
+        parameters: {}
+
+  - name: "DO"
+    mode: "deterministic"
+    description: "Execute API calls and trigger notifications"
+    timeout_seconds: 120
+    max_retries: 3
+    abilities:
+      - name: "execute_api_calls"
+        server_type: "atlas"
+        timeout_seconds: 60
+        required: true
+        parameters: {}
+      - name: "trigger_notifications"
+        server_type: "atlas"
+        timeout_seconds: 45
+        required: true
+        parameters: {}
+
+  - name: "COMPLETE"
+    mode: "deterministic"
+    description: "Output final payload"
+    timeout_seconds: 30
+    max_retries: 1
+    abilities:
+      - name: "output_payload"
+        server_type: "state"
+        timeout_seconds: 10
+        required: true
+        parameters: {}
