@@ -1,296 +1,169 @@
-# ✨ Astra - Intelligent Customer Support Agent
+# Astra
 
-<div align="center">
+Astra is a customer-support application built using LangGraph and Azure OpenAI.
+It processes incoming customer requests through an 11-stage workflow, combining language-model-based processing with structured workflow orchestration.
 
-**A sophisticated AI-powered customer support agent built with LangGraph**
+This repository contains the workflow implementation, configuration, integrations and interactive demo.
 
-*Like a star guiding lost travelers, Astra guides customers quickly to answers through intelligent automation and seamless workflow orchestration*
+## Contents
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![LangGraph](https://img.shields.io/badge/powered%20by-LangGraph-green.svg)](https://python.langchain.com/docs/langgraph)
-[![OpenAI](https://img.shields.io/badge/AI-OpenAI%20GPT-orange.svg)](https://openai.com/)
+- [How it works](#how-it-works)
+- [The 11 stages](#the-11-stages)
+- [What the model handles vs. what the workflow handles](#what-the-model-handles-vs-what-the-workflow-handles)
+- [Setup](#setup)
+- [Running the demo](#running-the-demo)
+- [Using the agent directly](#using-the-agent-directly)
+- [Configuration](#configuration)
+- [Project structure](#project-structure)
 
-</div>
+## How it works
 
----
+A request enters as a `CustomerPayload` (customer name, email, query, priority, ticket ID).
+LangGraph then moves that payload through the stages below in order, and each stage writes its output back onto the payload rather than passing values along separately.
+Because state accumulates in one place, a later stage can read anything an earlier stage produced - `CREATE`, for example, reads the knowledge-base results from `RETRIEVE` and the escalation decision from `DECIDE`.
 
-## 🌟 What is Astra?
+Each stage is declared in `config/agent_config.yaml` with a mode and a list of abilities.
+Abilities are dispatched through an ability router to one of two MCP server types: `COMMON` for local processing and `ATLAS` for operations that would reach an external system.
+The router ships with mock implementations, so the whole workflow runs end to end without any external services configured.
 
-Astra is an advanced customer support agent that revolutionizes how businesses handle customer inquiries. With a name that embodies speed, guidance, and futuristic reliability, this AI-driven agent is both simple to remember and powerful to deploy. Built on LangGraph's sophisticated workflow orchestration, Astra processes customer requests through an intelligent 11-stage pipeline, delivering personalized, accurate, and efficient support experiences.
+```mermaid
+graph TD
+    A[Customer request] --> B[INTAKE]
+    B --> C[UNDERSTAND]
+    C --> D[PREPARE]
+    D --> E[ASK]
+    E --> F[WAIT]
+    F --> G[RETRIEVE]
+    G --> H[DECIDE]
+    H --> I[UPDATE]
+    I --> J[CREATE]
+    J --> K[DO]
+    K --> L[COMPLETE]
+    L --> M[Response]
+```
 
-### ⚡ Key Highlights
+## The 11 stages
 
-- **🧠 AI-Powered Intelligence**: Leverages Azure OpenAI GPT for natural language understanding and response generation
-- **🔄 Sophisticated Workflow**: 11 carefully orchestrated stages handle everything from intake to completion
-- **🎯 Adaptive Decision Making**: Non-deterministic AI engine that learns and adapts to complex scenarios
-- **🔍 Enterprise Observability**: Comprehensive monitoring, logging, and metrics for production deployment
-- **⚙️ Flexible Architecture**: Modular design supporting both mock and real external service integration
+| # | Stage | Mode | What it does |
+|---|-------|------|--------------|
+| 1 | `INTAKE` | deterministic | Accepts the incoming payload and records it. |
+| 2 | `UNDERSTAND` | deterministic | Parses the request text and extracts entities from it. |
+| 3 | `PREPARE` | deterministic | Normalises fields, enriches the record, and computes flags. |
+| 4 | `ASK` | human interaction | Generates a clarifying question when the request is underspecified. |
+| 5 | `WAIT` | deterministic | Extracts the answer to that question and stores it. |
+| 6 | `RETRIEVE` | deterministic | Searches the knowledge base and stores the matches. |
+| 7 | `DECIDE` | non-deterministic | Scores candidate solutions and decides whether to escalate. |
+| 8 | `UPDATE` | deterministic | Applies ticket updates and closes the ticket when appropriate. |
+| 9 | `CREATE` | deterministic | Generates the customer-facing response. |
+| 10 | `DO` | deterministic | Executes API calls and triggers notifications. |
+| 11 | `COMPLETE` | deterministic | Emits the final payload. |
 
----
+The mode comes from each stage's `mode` field in `config/agent_config.yaml`.
+`DECIDE` is the only stage declared non-deterministic: it is the one asked to weigh options and choose, so its output is not expected to be reproducible for a given input. The deterministic stages are sequenced by the workflow even where an individual ability calls the model.
 
-## 🚀 Quick Start Guide
+## What the model handles vs. what the workflow handles
 
-### Prerequisites
+The split matters for reasoning about cost and failure, so it is worth stating plainly.
 
-- **Python 3.11+**
-- **Virtual environment** (recommended)
-- **Azure OpenAI deployment** (for AI capabilities)
+**The language model is called for** parsing request text and extracting entities (`UNDERSTAND`), forming clarifying questions and interpreting the replies (`ASK`, `WAIT`), scoring solutions and the escalation decision (`DECIDE`), and generating the response text (`CREATE`).
 
-### Installation
+**The workflow handles everything else without a model call:** stage sequencing and state transitions, payload validation at intake, field normalisation and flag computation, knowledge-base search, ticket lifecycle and SLA fields, API calls and notifications, and assembling the final output.
 
-1. **Clone and Setup**
-   ```bash
-   git clone <repository-url>
-   cd customersupportagent
-   ```
+So the model is used for language work - understanding, judging and writing - while the orchestration, data handling and side effects stay in ordinary code where they can be tested and reasoned about directly.
 
-2. **Environment Setup**
-   ```bash
-   # Create virtual environment
-   python -m venv .venv
-   
-   # Activate it (Windows)
-   source .venv/Scripts/activate
-   
-   # Install dependencies  
-   uv pip install -r requirements.txt
-   ```
+## Setup
 
-3. **Configure Azure OpenAI**
-   ```bash
-   # Copy environment template
-   cp config/env.example .env
-   
-   # Add your Azure OpenAI configuration to .env
-   echo "AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/" >> .env
-   echo "AZURE_OPENAI_API_KEY=your_azure_api_key_here" >> .env
-   echo "AZURE_OPENAI_DEPLOYMENT=your_deployment_name" >> .env
-   echo "AZURE_OPENAI_API_VERSION=2024-02-15-preview" >> .env
-   ```
+**Prerequisites:** Python 3.11+, and an Azure OpenAI or OpenAI deployment for the model-backed stages.
 
-4. **Launch Interactive Demo**
-   ```bash
-   # Load environment and launch UI demo
-   source load_env.sh
-   python run_demo.py
-   ```
+```bash
+git clone https://github.com/Abhilash-3107/Astra.git
+cd Astra
 
----
+python -m venv .venv
+source .venv/bin/activate      # Windows: source .venv/Scripts/activate
 
-## 🎭 See Astra in Action
+pip install -r requirements.txt
+```
 
-### Simple Demo Run
+Copy the environment template and fill in your credentials:
+
+```bash
+cp config/env.example .env
+```
+
+The client auto-detects Azure when `AZURE_OPENAI_ENDPOINT` is set; otherwise it uses the standard OpenAI configuration. Use one or the other, not both.
+
+| Variable | Purpose |
+|----------|---------|
+| `OPENAI_API_KEY` | API key, for standard OpenAI. |
+| `AZURE_OPENAI_ENDPOINT` | Resource endpoint; setting this selects Azure. |
+| `AZURE_OPENAI_API_KEY` | API key, for Azure OpenAI. |
+| `AZURE_OPENAI_DEPLOYMENT` | Deployment name. |
+| `AZURE_OPENAI_API_VERSION` | API version. |
+| `OPENAI_MODEL` | Model to use (default `gpt-4o-mini`). |
+| `ATLAS_SERVER_URL` | External-integration MCP server, when not using mocks. |
+| `COMMON_SERVER_URL` | Local-processing MCP server, when not using mocks. |
+
+## Running the demo
+
+```bash
+source load_env.sh
+python run_demo.py
+```
+
+This starts a Streamlit interface on `http://localhost:8501` with pre-built scenarios, showing each stage's output as the workflow runs.
+
+## Using the agent directly
+
 ```python
 from src.customer_support_agent.core.agent import CustomerSupportAgent
 from src.customer_support_agent.models.payload import CustomerPayload, TicketPriority
 
-# Initialize Astra
 agent = CustomerSupportAgent(config, use_mock_servers=True)
 
-# Create a customer request
 payload = CustomerPayload(
     customer_name="Sarah Johnson",
-    email="sarah.j@company.com", 
+    email="sarah.j@company.com",
     query="I can't access my account after the recent update",
     priority=TicketPriority.HIGH,
-    ticket_id="AST-2024-001"
+    ticket_id="AST-2024-001",
 )
 
-# Let Astra handle it
 result = await agent.run(payload)
-
-print(f"✅ Issue resolved: {result.payload.generated_response}")
+print(result.payload.generated_response)
 ```
 
-### Interactive UI Demo Features
-- **🖥️ Web Interface**: Beautiful Streamlit-based demo at `http://localhost:8501`
-- **🎯 8 Enterprise Scenarios**: Pre-built test cases covering various customer situations
-- **🔄 Real-time Processing**: Watch Astra's 11-stage workflow in action
-- **📊 Live Monitoring**: See AI agent execution and decision-making in real-time
+`use_mock_servers=True` routes all abilities to the mock implementations, so this runs without external services. The model-backed stages still need credentials.
 
----
+## Configuration
 
-## 🧠 How Astra Works
+`config/agent_config.yaml` defines the stages, their modes, and the abilities each one runs, along with the MCP server definitions. Adding or reordering a stage is a change to this file plus a stage implementation under `src/customer_support_agent/stages/`.
 
-Astra processes every customer interaction through a sophisticated 11-stage workflow:
+## Project structure
 
-<div align="center">
-
-```mermaid
-graph TD
-    A[📥 Customer Request] --> B[🔍 INTAKE<br/>Validate & Accept]
-    B --> C[🧠 UNDERSTAND<br/>Parse & Extract]
-    C --> D[⚙️ PREPARE<br/>Enrich & Analyze]
-    D --> E[❓ ASK<br/>Clarify if Needed]
-    E --> F[⏳ WAIT<br/>Capture Response]
-    F --> G[🔎 RETRIEVE<br/>Search Knowledge]
-    G --> H[🎯 DECIDE<br/>AI Decision Engine]
-    H --> I[📝 UPDATE<br/>Manage Ticket]
-    I --> J[✨ CREATE<br/>Generate Response]
-    J --> K[🚀 DO<br/>Execute Actions]
-    K --> L[✅ COMPLETE<br/>Deliver Solution]
-    
-    style A fill:#e1f5fe
-    style L fill:#e8f5e8
-    style H fill:#fff3e0
+```
+config/
+  agent_config.yaml     Stage, ability and server definitions
+  env.example           Environment template
+src/customer_support_agent/
+  core/
+    agent.py            Orchestrator
+    stages.py           Stage registry
+    state_manager.py    State handling across stages
+  stages/               One module per stage
+  mcp/
+    ability_router.py   Routes abilities to ATLAS or COMMON
+    client.py           MCP client
+    mock_servers.py     Mock implementations
+  models/
+    payload.py          CustomerPayload and ticket models
+    state.py            Workflow state
+    config.py           Config models
+  observability/        Logging, metrics, monitoring
+run_demo.py             Streamlit demo launcher
+production_demo.py      Scripted end-to-end run
 ```
 
-</div>
+## Built with
 
-### 🎯 Stage Breakdown
-
-| Stage | Purpose | Intelligence Level | Key Features |
-|-------|---------|-------------------|--------------|
-| **🔍 INTAKE** | Accept request | Deterministic | Validation, audit trail |
-| **🧠 UNDERSTAND** | Parse intent | AI-Powered | Entity extraction, intent detection |
-| **⚙️ PREPARE** | Enrich data | Smart Processing | Customer profiling, risk assessment |
-| **❓ ASK** | Clarify doubts | AI-Generated | Intelligent question formation |
-| **⏳ WAIT** | Capture response | Structured | Response parsing, validation |
-| **🔎 RETRIEVE** | Find solutions | Smart Search | Knowledge base, relevance scoring |
-| **🎯 DECIDE** | Make decisions | AI Decision Engine | Multi-factor analysis, escalation logic |
-| **📝 UPDATE** | Manage ticket | Business Logic | Lifecycle management, SLA tracking |
-| **✨ CREATE** | Generate response | AI-Powered | Personalized, context-aware responses |
-| **🚀 DO** | Execute actions | Automation | API calls, notifications, integrations |
-| **✅ COMPLETE** | Deliver solution | Final Output | Quality assurance, completion tracking |
-
----
-
-## 🏗️ Architecture Excellence
-
-### Core Philosophy
-Astra is built on four foundational principles:
-
-1. **🔄 Workflow Orchestration**: LangGraph manages complex state transitions
-2. **🧠 AI Integration**: OpenAI powers intelligent decision-making
-3. **📊 Observability**: Comprehensive monitoring for production excellence
-4. **🔧 Modularity**: Flexible, scalable, and maintainable design
-
-### Key Components
-
-```python
-# Core Engine
-CustomerSupportAgent     # Main orchestrator
-StateManager            # Persistent state handling
-AbilityRouter          # Smart capability routing
-
-# Data Models
-CustomerPayload        # Request/response data
-AgentState            # Workflow state
-StageConfig           # Stage configurations
-
-# Intelligence Layer
-LLMClient             # AI service integration
-PromptManager         # Context-aware prompting
-DecisionEngine        # Non-deterministic logic
-```
-
----
-
-## 🔍 Enterprise Observability
-
-Astra includes production-grade monitoring and observability:
-
-### 📊 Real-Time Metrics
-- **Performance**: Stage execution times, throughput rates
-- **Quality**: Success rates, error tracking, resolution times  
-- **Costs**: Token usage, API costs, resource utilization
-- **Business**: Customer satisfaction, escalation rates
-
-### 📈 Interactive Demo Dashboard
-```bash
-# Launch interactive UI demo with monitoring
-python run_demo.py
-
-# View metrics (opens at http://localhost:8501)
-# Real-time metrics visible in the web interface
-```
-
-### 🚨 Health Checks
-- System resource monitoring
-- LLM service connectivity
-- Memory leak detection
-- Performance optimization recommendations
-
----
-
-## ⚙️ Configuration & Customization
-
-### Simple Configuration
-```yaml
-# config/agent_config.yaml
-name: "Astra Customer Support Agent"
-version: "2.0.0"
-
-# AI Settings
-ai_settings:
-  model: "gpt-4.1"
-  temperature: 0.3
-  max_tokens: 1000
-
-# Business Rules
-business_rules:
-  escalation_threshold: 0.7
-  auto_resolve_threshold: 0.9
-  sla_hours: 24
-```
-
-### Advanced Features
-- **🔧 Custom Stages**: Add domain-specific processing stages
-- **🎯 Business Rules**: Configure escalation, SLA, and resolution criteria
-- **🔌 External Integrations**: Connect to CRM, ticketing systems, knowledge bases
-- **📊 Custom Metrics**: Define business-specific KPIs and tracking
-
----
-
-## 🧪 Testing & Quality
-
-### Comprehensive Test Suite
-```bash
-# Run all tests
-python -m pytest -v
-
-# Test specific components
-python -m pytest tests/unit/test_models.py -v
-python -m pytest tests/integration/test_agent.py -v
-```
-
-### Quality Metrics
-- **✅ 95%+ Test Coverage**: Comprehensive unit and integration testing
-- **🔍 Type Safety**: Full type hints with Pydantic validation
-- **⚡ Performance**: <1ms per stage execution time
-- **🛡️ Error Handling**: Graceful failure recovery and retry logic
-
----
-
-## 🌟 Production Success Stories
-
-### Performance Achievements
-- **⚡ Lightning Fast**: Average workflow completion in ~1.4 seconds
-- **🎯 High Accuracy**: 95%+ intent detection accuracy
-- **📈 Scalable**: Handles concurrent requests efficiently
-- **💰 Cost Effective**: Optimized token usage and intelligent caching
-
-### Enterprise Features
-- **🔐 Security**: Comprehensive audit trails and data protection
-- **📊 Analytics**: Detailed customer journey and resolution analytics
-- **🔄 Integration**: RESTful APIs for seamless system integration
-- **📈 Scalability**: Horizontal scaling support for high-volume deployments
-
-### Development Setup
-```bash
-# Development environment
-source load_env.sh
-python -m pytest --cov=src/customer_support_agent tests/
-```
-
-<div align="center">
-
-**✨ Built with passion using LangGraph, Python, OpenAI, and modern AI patterns ✨**
-
-*Astra - Where artificial intelligence meets exceptional customer service*
-
----
-
-*Experience the future of customer support today*
-
-</div># Astra
+Python · LangGraph · Azure OpenAI · Pydantic · Streamlit
